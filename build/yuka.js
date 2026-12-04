@@ -19066,9 +19066,14 @@
 			this.json = json;
 			this.path = path;
 
-			// read the first mesh in the glTF file
+			// select the mesh that represents the walkable navigation geometry. If a
+			// glTF file contains multiple meshes, the mesh named "yard" is used. Any
+			// other mesh (like a non-walkable lid) is ignored. If no mesh carries
+			// that name, the first mesh in the glTF file is read.
 
-			return this.getDependency( 'mesh', 0 ).then( ( data ) => {
+			const meshIndex = this._getMeshIndex( json );
+
+			return this.getDependency( 'mesh', meshIndex ).then( ( data ) => {
 
 				// parse the raw geometry data into a bunch of polygons
 
@@ -19090,6 +19095,25 @@
 				return navMesh.fromPolygons( polygons );
 
 			} );
+
+		}
+
+		// Determines the index of the mesh that represents the walkable areas. A
+		// mesh explicitly named "yard" wins over the default (first mesh) so extra
+		// meshes in the same file (e.g. a non-walkable lid) never become part of
+		// the navigation mesh.
+
+		_getMeshIndex( json ) {
+
+			const meshes = json.meshes || new Array();
+
+			for ( let i = 0, l = meshes.length; i < l; i ++ ) {
+
+				if ( meshes[ i ].name === 'yard' ) return i;
+
+			}
+
+			return 0;
 
 		}
 
@@ -19285,7 +19309,35 @@
 				const TypedArray = WEBGL_COMPONENT_TYPES[ definition.componentType ];
 				const byteOffset = definition.byteOffset || 0;
 
-				return new TypedArray( bufferView, byteOffset, definition.count * itemSize );
+				const bufferViewDefinition = json.bufferViews[ definition.bufferView ];
+				const byteStride = bufferViewDefinition.byteStride || 0;
+				const elementByteSize = TypedArray.BYTES_PER_ELEMENT * itemSize;
+
+				// de-interleave the data if the buffer view uses a byte stride that is
+				// larger than the accessor's element size (e.g. interleaved position and
+				// normal attributes). Otherwise the data can be used directly.
+
+				if ( byteStride === 0 || byteStride === elementByteSize ) {
+
+					return new TypedArray( bufferView, byteOffset, definition.count * itemSize );
+
+				}
+
+				const result = new TypedArray( definition.count * itemSize );
+
+				for ( let i = 0; i < definition.count; i ++ ) {
+
+					const source = new TypedArray(
+						bufferView,
+						byteOffset + i * byteStride,
+						itemSize
+					);
+
+					result.set( source, i * itemSize );
+
+				}
+
+				return result;
 
 			} );
 
